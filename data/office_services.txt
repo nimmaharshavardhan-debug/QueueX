@@ -1,0 +1,16 @@
+SAMPLE QUEUEX OFFICE SERVICES
+=============================
+
+SAMPLE-CONTENT DISCLAIMER
+This file contains illustrative QueueX demo labels only. It does not describe
+the services, offices, locations, hours, or counters of an actual college.
+Verify all service information with the college before use.
+
+SAMPLE SERVICE LABELS
+- Admissions: sample label for admission-related enquiries.
+- Fee Payment: sample label for fee-office enquiries.
+- Certificate Request: sample label for certificate enquiries.
+- General Enquiry: sample label for other enquiries.
+
+No office addresses, opening hours, staff names, contact details, service
+eligibility, or counter assignments are provided in this sample.

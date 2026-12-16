@@ -1,0 +1,18 @@
+SAMPLE FEE PAYMENT FAQ
+======================
+
+SAMPLE-CONTENT DISCLAIMER
+This file contains illustrative QueueX demo text only. It is not an official
+fee notice. Verify all fee and payment information with the college before use.
+
+Q: How much is a fee or when is it due?
+A: This sample provides no amounts or deadlines. Check the college's current
+official fee notice or contact its fee office.
+
+Q: Which payment methods are accepted?
+A: No payment methods are specified here. Follow only instructions confirmed
+through official college channels.
+
+SAFETY
+Do not enter passwords, one-time codes, bank details, or payment-card
+information in this demo.

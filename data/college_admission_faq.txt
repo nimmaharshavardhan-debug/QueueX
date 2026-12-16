@@ -1,0 +1,18 @@
+SAMPLE ADMISSIONS FAQ
+====================
+
+SAMPLE-CONTENT DISCLAIMER
+This file contains illustrative QueueX demo text only. It is not an official
+college notice. Verify all admission information with the college before use.
+
+Q: Which documents are required for admission?
+A: This sample does not specify required documents. Check the college's current
+official admission notice or contact its admissions office.
+
+Q: When do applications open or close?
+A: No dates are provided here. Confirm current dates through official college
+channels.
+
+Q: Where should I ask an admission question?
+A: "Admissions" is a sample QueueX service label. Confirm the correct office
+and contact method with the college.
