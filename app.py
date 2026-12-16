@@ -164,8 +164,7 @@ elif page == "AI Assistant":
     )
     st.session_state.setdefault("latest_ai_answer", None)
     question = st.chat_input(
-        "Ask about QueueX or a college demo service",
-        placeholder="For example: What documents are listed for admission?",
+        "Ask about QueueX or a college service (for example: admission documents)",
     )
     if question:
         with st.chat_message("user"):
