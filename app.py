@@ -1,6 +1,8 @@
+from collections.abc import Mapping
 import sqlite3
 
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 
 import ai
 import backend
@@ -41,6 +43,70 @@ def _show_token_status(token_status: dict[str, str | int | None | bool]) -> None
         st.caption("This token is no longer waiting in the queue.")
 
 
+def _document_admin_email() -> str | None:
+    try:
+        auth_settings = st.secrets["auth"]
+        admin_emails = st.secrets["ADMIN_EMAILS"]
+    except (
+        AttributeError,
+        FileNotFoundError,
+        KeyError,
+        StreamlitSecretNotFoundError,
+    ):
+        st.error(
+            "Document administration is not configured. Set Streamlit OIDC "
+            "secrets and the ADMIN_EMAILS allowlist."
+        )
+        return None
+
+    required_auth_settings = (
+        "redirect_uri",
+        "cookie_secret",
+        "client_id",
+        "client_secret",
+        "server_metadata_url",
+    )
+    if not isinstance(auth_settings, Mapping) or any(
+        not auth_settings.get(setting)
+        for setting in required_auth_settings
+    ):
+        st.error("Document administration requires complete Streamlit OIDC settings.")
+        return None
+    if not isinstance(admin_emails, list) or not admin_emails:
+        st.error("ADMIN_EMAILS must be a non-empty list in Streamlit secrets.")
+        return None
+
+    if not st.user.is_logged_in:
+        st.info("Sign in with an authorized administrator account to continue.")
+        if st.button(
+            "Sign in as administrator",
+            key="document_admin_login",
+            width="stretch",
+        ):
+            st.login()
+            st.stop()
+        return None
+
+    email = st.user.get("email")
+    email_verified = st.user.get("email_verified")
+    if not isinstance(email, str) or not backend.is_authorized_document_admin(
+        email,
+        email_verified,
+        admin_emails,
+    ):
+        st.error("This signed-in account is not authorized to manage documents.")
+        if st.button(
+            "Sign out",
+            key="document_admin_logout",
+            width="content",
+        ):
+            st.logout()
+            st.stop()
+        return None
+
+    return email.strip().lower()
+
+
 st.set_page_config(
     page_title="QueueX",
     page_icon="🎟️",
@@ -63,7 +129,14 @@ st.divider()
 with st.sidebar:
     page = st.selectbox(
         "Navigate QueueX",
-        ["Home", "Get a Token", "Track Token", "AI Assistant", "Admin"],
+        [
+            "Home",
+            "Get a Token",
+            "Track Token",
+            "AI Assistant",
+            "Admin",
+            "Document Management",
+        ],
         key="queue_navigation",
     )
 
@@ -160,34 +233,392 @@ elif page == "AI Assistant":
     st.subheader("AI Assistant")
     st.caption(
         "Use sample questions only. Do not enter real student or sensitive "
-        "personal information. Conversation history is not saved."
+        "personal information. This chat is kept only for this browser session."
     )
-    st.session_state.setdefault("latest_ai_answer", None)
+    chat_messages = st.session_state.setdefault("ai_chat_messages", [])
+    if "ai_suggested_questions" not in st.session_state:
+        st.session_state["ai_suggested_questions"] = ai.get_suggested_questions()
+
+    for chat_message in chat_messages:
+        with st.chat_message(chat_message["role"]):
+            st.write(chat_message["content"])
+            if chat_message["role"] == "assistant":
+                citations = chat_message.get("citations", [])
+                if citations:
+                    st.caption("Sources and update dates:")
+                    for citation in citations:
+                        update_label = (
+                            "File modified"
+                            if citation["source_type"] == "sample_document"
+                            else "Last updated"
+                        )
+                        version_label = (
+                            f" | Version {citation['version']}"
+                            if citation["source_type"]
+                            in ("knowledge_record", "uploaded_document")
+                            else ""
+                        )
+                        st.caption(
+                            f"{citation['source']} | {update_label}: "
+                            f"{citation['updated_at'][:10]}{version_label}"
+                        )
+                elif chat_message["sources"]:
+                    st.caption("Sources: " + ", ".join(chat_message["sources"]))
+
+    suggestions = st.session_state["ai_suggested_questions"]
+    selected_suggestion = None
+    if suggestions:
+        selected_suggestion = st.pills(
+            "Suggested questions",
+            suggestions,
+            selection_mode="single",
+            key=f"ai_suggestions_{len(chat_messages)}",
+        )
+
     question = st.chat_input(
         "Ask about QueueX or a college service (for example: admission documents)",
     )
-    if question:
-        with st.chat_message("user"):
-            st.write(question)
+    submitted_question = question or selected_suggestion
+    if submitted_question:
+        chat_messages.append(
+            {"role": "user", "content": submitted_question, "sources": []}
+        )
         with st.spinner("QueueX is preparing an answer..."):
             try:
-                st.session_state["latest_ai_answer"] = ai.answer_question(question)
+                answer = ai.answer_question(submitted_question)
             except sqlite3.Error:
-                st.session_state["latest_ai_answer"] = {
+                answer = {
                     "answer": db.DATABASE_ERROR_MESSAGE,
                     "sources": [],
+                    "suggestions": [],
                 }
 
-    latest_ai_answer = st.session_state["latest_ai_answer"]
-    if latest_ai_answer is not None:
-        with st.chat_message("assistant"):
-            st.write(latest_ai_answer["answer"])
-            if latest_ai_answer["sources"]:
-                st.caption(
-                    "Sources: " + ", ".join(latest_ai_answer["sources"])
+        chat_messages.append(
+            {
+                "role": "assistant",
+                "content": answer["answer"],
+                "sources": answer["sources"],
+                "citations": answer.get("citations", []),
+            }
+        )
+        st.session_state["ai_suggested_questions"] = answer.get(
+            "suggestions",
+            [],
+        )
+        st.rerun()
+
+    if not chat_messages:
+        st.info("Say hello or choose a suggested question to get started.")
+elif page == "Document Management":
+    st.subheader("College document management")
+    admin_email = _document_admin_email()
+    if admin_email is not None:
+        if st.button(
+            "Sign out",
+            key="document_admin_sign_out",
+            width="content",
+        ):
+            st.logout()
+            st.stop()
+
+        st.caption(f"Signed in as {admin_email}")
+        st.warning(
+            "Files are stored on this app host. Streamlit Community Cloud may "
+            "discard local files on restart or redeploy."
+        )
+        st.info(
+            "Student AI access is off by default. If enabled for an approved "
+            "document, matching extracted text may be sent to the configured "
+            "Gemini API, and its filename and update date appear in citations. "
+            "Do not enable private or sensitive content."
+        )
+
+        try:
+            documents = backend.list_uploaded_documents()
+        except sqlite3.Error:
+            _show_database_error()
+            documents = []
+
+        replaceable_documents = [
+            document
+            for document in documents
+            if document["status"] != "archived"
+        ]
+        upload_modes = ["New document"]
+        if replaceable_documents:
+            upload_modes.append("Replace existing version")
+        upload_mode = st.segmented_control(
+            "Upload action",
+            upload_modes,
+            default=upload_modes[0],
+            key="document_upload_mode",
+        )
+
+        replacement_id = None
+        if upload_mode == "Replace existing version":
+            replaceable_by_id = {
+                document["document_id"]: document
+                for document in replaceable_documents
+            }
+            replacement_id = st.selectbox(
+                "Document to replace",
+                list(replaceable_by_id),
+                format_func=lambda document_id: (
+                    f"{replaceable_by_id[document_id]['original_filename']} "
+                    f"(version {replaceable_by_id[document_id]['current_version']})"
+                ),
+                key="document_replacement_target",
+            )
+
+        uploaded_file = st.file_uploader(
+            "Choose a PDF, DOCX, TXT, CSV, or XLSX file",
+            type=["pdf", "docx", "txt", "csv", "xlsx"],
+            max_upload_size=backend.MAX_DOCUMENT_UPLOAD_MB,
+            key="document_upload_file",
+        )
+        st.caption(
+            f"Maximum size: {backend.MAX_DOCUMENT_UPLOAD_MB} MB per file. "
+            "Scanned PDFs are not OCR-processed."
+        )
+
+        if st.button(
+            "Upload and extract text",
+            key="document_upload_submit",
+            type="primary",
+            disabled=uploaded_file is None,
+            width="stretch",
+        ):
+            try:
+                file_bytes = uploaded_file.getvalue()
+                if replacement_id is None:
+                    saved_document = backend.upload_document(
+                        uploaded_file.name,
+                        file_bytes,
+                        admin_email,
+                    )
+                else:
+                    saved_document = backend.replace_uploaded_document(
+                        replacement_id,
+                        uploaded_file.name,
+                        file_bytes,
+                        admin_email,
+                    )
+            except ValueError as error:
+                st.error(str(error))
+            except sqlite3.Error:
+                _show_database_error()
+            except OSError:
+                st.error("The private document store is unavailable.")
+            else:
+                st.session_state["document_review_selection"] = (
+                    saved_document["document_id"]
                 )
-    elif not question:
-        st.info("Ask a college-service question or request a demo token.")
+                st.success(
+                    "Document extracted and saved as a draft for administrator review."
+                )
+                st.rerun()
+
+        if documents:
+            st.subheader("Stored documents")
+            st.dataframe(
+                [
+                    {
+                        "Filename": document["original_filename"],
+                        "Version": document["current_version"],
+                        "Status": document["status"],
+                        "Student AI": (
+                            "Enabled" if document["ai_visible"] else "Off"
+                        ),
+                        "Size (bytes)": document["file_size_bytes"],
+                        "Last updated": document["updated_at"],
+                    }
+                    for document in documents
+                ],
+                hide_index=True,
+                alt="Current uploaded documents and their review status",
+            )
+
+            documents_by_id = {
+                document["document_id"]: document for document in documents
+            }
+            document_ids = list(documents_by_id)
+            saved_selection = st.session_state.get("document_review_selection")
+            if saved_selection in documents_by_id:
+                st.session_state["document_review_selection"] = saved_selection
+            elif (
+                st.session_state.get("document_review_selection")
+                not in document_ids
+            ):
+                st.session_state["document_review_selection"] = document_ids[0]
+
+            selected_document_id = st.selectbox(
+                "Document to review",
+                document_ids,
+                format_func=lambda document_id: (
+                    f"{documents_by_id[document_id]['original_filename']} "
+                    f"(version {documents_by_id[document_id]['current_version']})"
+                ),
+                key="document_review_selection",
+            )
+            try:
+                selected_document = backend.get_uploaded_document(
+                    selected_document_id
+                )
+                history = backend.get_document_history(selected_document_id)
+            except sqlite3.Error:
+                _show_database_error()
+                selected_document = None
+                history = []
+
+            if selected_document is not None:
+                st.subheader("Extracted text review")
+                st.write(
+                    f"Status: **{selected_document['status']}** | "
+                    f"Source file: **{selected_document['original_filename']}** | "
+                    f"Version: **{selected_document['current_version']}**"
+                )
+                st.text_area(
+                    "Extracted content (read-only)",
+                    value=selected_document["extracted_text"],
+                    height=350,
+                    disabled=True,
+                    key=f"document_preview_{selected_document_id}",
+                )
+                if (
+                    selected_document["file_extension"] == ".pdf"
+                    and not selected_document["extracted_text"]
+                ):
+                    st.warning(
+                        "No searchable text was extracted. This may be a scanned "
+                        "PDF; OCR is not implemented, so it cannot be approved."
+                    )
+                elif not selected_document["extracted_text"]:
+                    st.warning("No text was extracted; this document cannot be approved.")
+
+                if selected_document["status"] == "draft":
+                    with st.form(
+                        f"document_approval_form_{selected_document_id}"
+                    ):
+                        allow_ai = st.checkbox(
+                            "Allow extracted text in student AI answers",
+                            value=False,
+                            key=f"document_allow_ai_{selected_document_id}",
+                        )
+                        st.caption(
+                            "Only enable this for reviewed content intended for "
+                            "student access. Matching text may be sent to Gemini."
+                        )
+                        confirm_review = st.checkbox(
+                            "I reviewed this document and approve its content.",
+                            key=f"document_confirm_review_{selected_document_id}",
+                        )
+                        approve_submitted = st.form_submit_button(
+                            "Approve document",
+                            type="primary",
+                            width="stretch",
+                        )
+
+                    if approve_submitted:
+                        if not confirm_review:
+                            st.error("Confirm the review before approving.")
+                        else:
+                            try:
+                                backend.approve_uploaded_document(
+                                    selected_document_id,
+                                    admin_email,
+                                    allow_ai,
+                                )
+                            except ValueError as error:
+                                st.error(str(error))
+                            except sqlite3.Error:
+                                _show_database_error()
+                            else:
+                                st.success("Document approved.")
+                                st.rerun()
+                elif selected_document["status"] == "approved":
+                    with st.form(
+                        f"document_ai_visibility_form_{selected_document_id}"
+                    ):
+                        allow_ai = st.checkbox(
+                            "Allow extracted text in student AI answers",
+                            value=selected_document["ai_visible"],
+                            key=f"document_update_ai_{selected_document_id}",
+                        )
+                        st.caption(
+                            "When enabled, matching extracted text may be sent "
+                            "to Gemini, and its filename and update date appear "
+                            "in citations. The original file is not served to students."
+                        )
+                        visibility_submitted = st.form_submit_button(
+                            "Save AI access",
+                            width="stretch",
+                        )
+
+                    if visibility_submitted:
+                        try:
+                            backend.set_uploaded_document_ai_visibility(
+                                selected_document_id,
+                                admin_email,
+                                allow_ai,
+                            )
+                        except ValueError as error:
+                            st.error(str(error))
+                        except sqlite3.Error:
+                            _show_database_error()
+                        else:
+                            st.success("AI access setting saved.")
+                            st.rerun()
+
+                if selected_document["status"] != "archived":
+                    with st.form(
+                        f"document_archive_form_{selected_document_id}"
+                    ):
+                        confirm_archive = st.checkbox(
+                            "I confirm that this document should be archived.",
+                            key=f"document_confirm_archive_{selected_document_id}",
+                        )
+                        archive_submitted = st.form_submit_button(
+                            "Archive document",
+                        )
+
+                    if archive_submitted:
+                        if not confirm_archive:
+                            st.error("Confirm the archive action before continuing.")
+                        else:
+                            try:
+                                backend.archive_uploaded_document(
+                                    selected_document_id,
+                                    admin_email,
+                                )
+                            except ValueError as error:
+                                st.error(str(error))
+                            except sqlite3.Error:
+                                _show_database_error()
+                            else:
+                                st.success("Document archived.")
+                                st.rerun()
+
+                st.subheader("Upload and modification history")
+                st.dataframe(
+                    [
+                        {
+                            "Version": event["version"],
+                            "Action": event["action"],
+                            "Status": event["status"],
+                            "Student AI": (
+                                "Enabled" if event["ai_visible"] else "Off"
+                            ),
+                            "Filename": event["original_filename"],
+                            "Administrator": event["actor"],
+                            "Time": event["event_at"],
+                        }
+                        for event in history
+                    ],
+                    hide_index=True,
+                    alt="Administrator actions and versions for this document",
+                )
+        else:
+            st.info("No documents have been uploaded.")
 else:
     st.subheader("Demo Admin")
     st.warning(

@@ -8,8 +8,12 @@ venv/
 .env
 .env.*
 !.env.example
+.streamlit/secrets.toml
 
 # Local SQLite databases
 *.db
 *.sqlite
 *.sqlite3
+
+# Private uploaded college documents
+.queuex-private/
